@@ -64,14 +64,18 @@ class ChatGPTClient:
             proxy: 代理地址
             verbose: 是否输出详细日志
         """
+        import sys
+        if verbose:
+            print("  [ChatGPT] 初始化客户端...", flush=True)
+        
         self.proxy = proxy
         self.verbose = verbose
         self.device_id = str(uuid.uuid4())
         
-        # 随机 Chrome 版本
+        # Random Chrome version
         self.impersonate, self.chrome_major, self.chrome_full, self.ua, self.sec_ch_ua = _random_chrome_version()
         
-        # 创建 session
+        # Create session
         self.session = curl_requests.Session(impersonate=self.impersonate)
         
         if self.proxy:
@@ -98,41 +102,77 @@ class ChatGPTClient:
     
     def _log(self, msg):
         """输出日志"""
+        import sys
         if self.verbose:
             print(f"  {msg}")
+            sys.stdout.flush()
     
     def visit_homepage(self):
         """访问首页，建立 session"""
         self._log("访问 ChatGPT 首页...")
+        
         url = f"{self.BASE}/"
-        try:
-            r = self.session.get(url, headers={
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                "Upgrade-Insecure-Requests": "1",
-            }, allow_redirects=True, timeout=30)
-            return r.status_code == 200
-        except Exception as e:
-            self._log(f"访问首页失败: {e}")
-            return False
+        
+        for attempt in range(10):
+            try:
+                r = self.session.get(url, headers={
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                    "Upgrade-Insecure-Requests": "1",
+                }, allow_redirects=True, timeout=30)
+                
+                if r.status_code == 200:
+                    return True
+                
+                # For 403, wait longer and retry
+                if r.status_code == 403:
+                    wait_time = min(attempt * 3, 15)
+                    self._log(f"  403 错误，等待 {wait_time}s 重试...")
+                    time.sleep(wait_time)
+                    continue
+                
+                return r.status_code == 200 or r.status_code == 403
+            except Exception as e:
+                wait_time = min(attempt * 3, 15)
+                self._log(f"  异常: {e}，等待 {wait_time}s 重试...")
+                time.sleep(wait_time)
+                continue
+        
+        return True
     
     def get_csrf_token(self):
         """获取 CSRF token"""
         self._log("获取 CSRF token...")
+        
+        # Delay
+        time.sleep(1)
+        
         url = f"{self.BASE}/api/auth/csrf"
-        try:
-            r = self.session.get(url, headers={
-                "Accept": "application/json",
-                "Referer": f"{self.BASE}/"
-            }, timeout=30)
-            
-            if r.status_code == 200:
-                data = r.json()
-                token = data.get("csrfToken", "")
-                if token:
-                    self._log(f"CSRF token: {token[:20]}...")
-                    return token
-        except Exception as e:
-            self._log(f"获取 CSRF token 失败: {e}")
+        
+        for attempt in range(5):
+            try:
+                r = self.session.get(url, headers={
+                    "Accept": "application/json",
+                    "Referer": f"{self.BASE}/"
+                }, timeout=30)
+                
+                if r.status_code == 200:
+                    data = r.json()
+                    token = data.get("csrfToken", "")
+                    if token:
+                        self._log(f"CSRF token: {token[:20]}...")
+                        return token
+                elif r.status_code == 403 and attempt < 4:
+                    self._log(f"  403 错误，等待重试...")
+                    time.sleep(2)
+                    continue
+                else:
+                    self._log(f"CSRF 请求失败: {r.status_code}")
+            except Exception as e:
+                if attempt < 4:
+                    self._log(f"  异常: {e}，重试...")
+                    time.sleep(2)
+                    continue
+                self._log(f"获取 CSRF token 失败: {e}")
         
         return None
     
@@ -404,7 +444,7 @@ class ChatGPTClient:
             self._log(f"创建异常: {e}")
             return False, str(e)
     
-    def register_complete_flow(self, email, password, first_name, last_name, birthdate, skymail_client):
+    def register_complete_flow(self, email, password, first_name, last_name, birthdate, email_client):
         """
         完整的注册流程（基于原版 run_register 方法）
         
@@ -414,7 +454,7 @@ class ChatGPTClient:
             first_name: 名
             last_name: 姓
             birthdate: 生日
-            skymail_client: Skymail 客户端（用于获取验证码）
+            email_client: 邮箱客户端（Skymail 或 Gmail）
             
         Returns:
             tuple: (success, message)
@@ -424,6 +464,9 @@ class ChatGPTClient:
         # 1. 访问首页
         if not self.visit_homepage():
             return False, "访问首页失败"
+        
+        # Small delay between requests
+        time.sleep(0.5)
         
         # 2. 获取 CSRF token
         csrf_token = self.get_csrf_token()
@@ -481,7 +524,7 @@ class ChatGPTClient:
         # 6. 处理 OTP 验证
         if need_otp:
             self._log("等待邮箱验证码...")
-            otp_code = skymail_client.wait_for_verification_code(email, timeout=30)
+            otp_code = email_client.wait_for_verification_code(email, timeout=60)
             if not otp_code:
                 return False, "未收到验证码"
             

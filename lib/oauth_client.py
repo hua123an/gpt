@@ -43,7 +43,7 @@ class OAuthClient:
         if self.verbose:
             print(f"  [OAuth] {msg}")
     
-    def login_and_get_tokens(self, email, password, device_id, user_agent=None, sec_ch_ua=None, impersonate=None, skymail_client=None):
+    def login_and_get_tokens(self, email, password, device_id, user_agent=None, sec_ch_ua=None, impersonate=None, email_client=None):
         """
         完整的 OAuth 登录流程，获取 tokens
         
@@ -54,7 +54,7 @@ class OAuthClient:
             user_agent: User-Agent
             sec_ch_ua: sec-ch-ua header
             impersonate: curl_cffi impersonate 参数
-            skymail_client: Skymail 客户端（用于获取 OTP，如果需要）
+            email_client: 邮箱客户端（Skymail 或 Gmail，用于获取 OTP）
             
         Returns:
             dict: tokens 字典，包含 access_token, refresh_token, id_token
@@ -275,11 +275,11 @@ class OAuthClient:
                 or "email-otp" in (continue_url or "")
             )
             
-            if need_oauth_otp and skymail_client:
+            if need_oauth_otp and email_client:
                 self._log("检测到需要邮箱 OTP 验证")
                 return self._handle_otp_verification(
                     email, device_id, user_agent, sec_ch_ua,
-                    impersonate, skymail_client, code_verifier, continue_url, page_type
+                    impersonate, email_client, code_verifier, continue_url, page_type
                 )
             
         except Exception as e:
@@ -656,12 +656,12 @@ class OAuthClient:
         
         return None
     
-    def _handle_otp_verification(self, email, device_id, user_agent, sec_ch_ua, impersonate, skymail_client, code_verifier, continue_url, page_type):
+    def _handle_otp_verification(self, email, device_id, user_agent, sec_ch_ua, impersonate, email_client, code_verifier, continue_url, page_type):
         """处理 OTP 验证流程"""
         self._log("步骤4: 检测到邮箱 OTP 验证")
         
-        # 获取已使用的验证码（从 skymail_client 的历史记录中）
-        exclude_codes = getattr(skymail_client, '_used_codes', set())
+        # 获取已使用的验证码（从 email_client 的历史记录中）
+        exclude_codes = getattr(email_client, '_used_codes', set())
         
         headers_otp = {
             "Content-Type": "application/json",
@@ -679,12 +679,12 @@ class OAuthClient:
         
         while time.time() < otp_deadline and not otp_success:
             # 获取邮件列表
-            messages = skymail_client.fetch_emails(email) or []
+            messages = email_client.fetch_emails(email) or []
             candidate_codes = []
             
             for msg in messages[:12]:
                 content = msg.get("content") or msg.get("text") or ""
-                code = skymail_client.extract_verification_code(content)
+                code = email_client.extract_verification_code(content)
                 if code and code not in tried_codes:
                     candidate_codes.append(code)
             
@@ -734,9 +734,9 @@ class OAuthClient:
                 otp_success = True
                 
                 # 记录已使用的验证码
-                if not hasattr(skymail_client, '_used_codes'):
-                    skymail_client._used_codes = set()
-                skymail_client._used_codes.add(otp_code)
+                if not hasattr(email_client, '_used_codes'):
+                    email_client._used_codes = set()
+                email_client._used_codes.add(otp_code)
                 
                 break
             

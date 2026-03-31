@@ -11,6 +11,8 @@ def load_config():
     config = {
         "total_accounts": 3,
         "concurrent_workers": 1,
+        "gmail_email": "",
+        "gmail_app_password": "",
         "skymail_admin_email": "",
         "skymail_admin_password": "",
         "proxy": "",
@@ -40,6 +42,8 @@ def load_config():
 
     # 环境变量优先级更高
     env_mappings = {
+        "GMAIL_EMAIL": "gmail_email",
+        "GMAIL_APP_PASSWORD": "gmail_app_password",
         "SKYMAIL_ADMIN_EMAIL": "skymail_admin_email",
         "SKYMAIL_ADMIN_PASSWORD": "skymail_admin_password",
         "PROXY": "proxy",
